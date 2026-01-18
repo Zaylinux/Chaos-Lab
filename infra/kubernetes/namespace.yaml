@@ -1,0 +1,129 @@
+# Chaos Lab Namespace with Resource Quotas and Network Policies
+# Provides isolated environment for chaos experiments with strict resource controls
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chaos-lab
+  labels:
+    name: chaos-lab
+    purpose: chaos-engineering
+    isolation: strict
+
+---
+# Resource Quota to limit resource consumption within the namespace
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: chaos-lab-quota
+  namespace: chaos-lab
+spec:
+  hard:
+    # Compute resources
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    
+    # Storage resources
+    requests.storage: 20Gi
+    persistentvolumeclaims: "10"
+    
+    # Object counts
+    pods: "20"
+    services: "10"
+    secrets: "10"
+    configmaps: "10"
+    replicationcontrollers: "0"
+    count/deployments.apps: "10"
+    count/statefulsets.apps: "5"
+
+---
+# Limit Range to set default resource limits for containers
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: chaos-lab-limits
+  namespace: chaos-lab
+spec:
+  limits:
+  - default:
+      cpu: 500m
+      memory: 512Mi
+    defaultRequest:
+      cpu: 100m
+      memory: 128Mi
+    type: Container
+  - max:
+      storage: 10Gi
+    min:
+      storage: 1Gi
+    type: PersistentVolumeClaim
+
+---
+# Network Policy to isolate chaos-lab namespace
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chaos-lab-isolation
+  namespace: chaos-lab
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  # Allow ingress from within the same namespace
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: chaos-lab
+  # Allow ingress from kube-system for DNS and metrics
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: kube-system
+  egress:
+  # Allow egress within the same namespace
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: chaos-lab
+  # Allow egress to kube-system for DNS
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: kube-system
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+  # Allow egress to Kubernetes API server
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 443
+    - protocol: TCP
+      port: 6443
+
+---
+# Network Policy for chaos experiments - allows chaos tools to target labeled pods
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chaos-experiment-policy
+  namespace: chaos-lab
+spec:
+  podSelector:
+    matchLabels:
+      chaos: "true"
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  # Allow all ingress for chaos-enabled pods (for fault injection)
+  - {}
+  egress:
+  # Allow all egress for chaos-enabled pods (for fault injection)
+  - {}

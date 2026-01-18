@@ -1,0 +1,239 @@
+# Target Demo Application Kubernetes Manifests
+# Spring Boot WebFlux application with chaos engineering labels and monitoring
+---
+# ConfigMap for target-demo application configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: target-demo-config
+  namespace: chaos-lab
+  labels:
+    app: target-demo
+    component: application
+data:
+  # Spring Boot configuration
+  application.yml: |
+    server:
+      port: 8080
+    spring:
+      application:
+        name: target-demo
+      data:
+        cassandra:
+          keyspace-name: chaos_lab
+          contact-points: cassandra:9042
+          local-datacenter: datacenter1
+          connection:
+            connect-timeout: 5s
+            init-query-timeout: 5s
+          request:
+            timeout: 2s
+            consistency: LOCAL_QUORUM
+          pool:
+            idle-timeout: 120s
+            pool-timeout: 5s
+            max-requests-per-connection: 1024
+    hazelcast:
+      cluster-name: chaos-lab
+      network:
+        kubernetes:
+          enabled: true
+          service-name: hazelcast
+          namespace: chaos-lab
+      connection-timeout: 5000
+      connection-attempt-limit: 3
+      connection-attempt-period: 3000
+    management:
+      endpoints:
+        web:
+          exposure:
+            include: health,prometheus,info
+      endpoint:
+        health:
+          show-details: always
+      metrics:
+        export:
+          prometheus:
+            enabled: true
+    logging:
+      level:
+        com.datastax.oss.driver: INFO
+        com.hazelcast: INFO
+        org.springframework.data.cassandra: DEBUG
+
+---
+# Deployment for target-demo application
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: target-demo
+  namespace: chaos-lab
+  labels:
+    app: target-demo
+    component: application
+    chaos: "true"  # Enable chaos engineering targeting
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: target-demo
+  template:
+    metadata:
+      labels:
+        app: target-demo
+        component: application
+        chaos: "true"  # Enable chaos engineering targeting
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/actuator/prometheus"
+    spec:
+      containers:
+      - name: target-demo
+        image: chaos-lab/target-demo:latest
+        imagePullPolicy: Never  # Use local image in KIND
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        env:
+        - name: SPRING_CONFIG_LOCATION
+          value: "classpath:/application.yml,/config/application.yml"
+        - name: SPRING_PROFILES_ACTIVE
+          value: "kubernetes"
+        - name: CASSANDRA_CONTACT_POINTS
+          value: "cassandra:9042"
+        - name: HAZELCAST_SERVICE_NAME
+          value: "hazelcast"
+        - name: HAZELCAST_NAMESPACE
+          value: "chaos-lab"
+        volumeMounts:
+        - name: config
+          mountPath: /config
+          readOnly: true
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        livenessProbe:
+          httpGet:
+            path: /actuator/health/liveness
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /actuator/health/readiness
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        startupProbe:
+          httpGet:
+            path: /actuator/health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 12
+      volumes:
+      - name: config
+        configMap:
+          name: target-demo-config
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+
+---
+# Service for target-demo application
+apiVersion: v1
+kind: Service
+metadata:
+  name: target-demo
+  namespace: chaos-lab
+  labels:
+    app: target-demo
+    component: application
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8080"
+    prometheus.io/path: "/actuator/prometheus"
+spec:
+  type: NodePort
+  ports:
+  - port: 8080
+    targetPort: 8080
+    nodePort: 30080
+    protocol: TCP
+    name: http
+  selector:
+    app: target-demo
+
+---
+# ServiceMonitor for Prometheus scraping (if using Prometheus Operator)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: target-demo
+  namespace: chaos-lab
+  labels:
+    app: target-demo
+    component: application
+spec:
+  selector:
+    matchLabels:
+      app: target-demo
+  endpoints:
+  - port: http
+    path: /actuator/prometheus
+    interval: 15s
+    scrapeTimeout: 10s
+
+---
+# HorizontalPodAutoscaler for target-demo (optional, based on CPU usage)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: target-demo-hpa
+  namespace: chaos-lab
+  labels:
+    app: target-demo
+    component: application
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: target-demo
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 100
+        periodSeconds: 60

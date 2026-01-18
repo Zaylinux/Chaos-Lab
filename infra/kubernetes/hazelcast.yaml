@@ -1,0 +1,319 @@
+# Hazelcast Deployment for Chaos Engineering Lab
+# Distributed in-memory data grid with Kubernetes discovery and monitoring
+---
+# ConfigMap for Hazelcast configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hazelcast-config
+  namespace: chaos-lab
+  labels:
+    app: hazelcast
+    component: cache
+data:
+  hazelcast.xml: |
+    <?xml version="1.0" encoding="UTF-8"?>
+    <hazelcast xmlns="http://www.hazelcast.com/schema/config"
+               xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+               xsi:schemaLocation="http://www.hazelcast.com/schema/config
+               http://www.hazelcast.com/schema/config/hazelcast-config-5.3.xsd">
+
+        <cluster-name>chaos-lab-cluster</cluster-name>
+
+        <network>
+            <port auto-increment="true" port-count="100">5701</port>
+            <outbound-ports>
+                <ports>0</ports>
+            </outbound-ports>
+            <join>
+                <multicast enabled="false"/>
+                <tcp-ip enabled="false"/>
+                <kubernetes enabled="true">
+                    <namespace>chaos-lab</namespace>
+                    <service-name>hazelcast</service-name>
+                </kubernetes>
+            </join>
+            <interfaces enabled="false">
+                <interface>10.10.1.*</interface>
+            </interfaces>
+            <ssl enabled="false"/>
+            <socket-interceptor enabled="false"/>
+        </network>
+
+        <partition-group enabled="false"/>
+
+        <executor-service name="default">
+            <pool-size>16</pool-size>
+            <queue-capacity>0</queue-capacity>
+        </executor-service>
+
+        <map name="chaos-lab-cache">
+            <in-memory-format>BINARY</in-memory-format>
+            <backup-count>1</backup-count>
+            <async-backup-count>0</async-backup-count>
+            <time-to-live-seconds>300</time-to-live-seconds>
+            <max-idle-seconds>60</max-idle-seconds>
+            <eviction eviction-policy="LRU" max-size-policy="PER_NODE" size="1000"/>
+            <merge-policy batch-size="100">PutIfAbsentMergePolicy</merge-policy>
+        </map>
+
+        <management-center scripting-enabled="false"/>
+
+        <metrics enabled="true">
+            <management-center enabled="false"/>
+            <jmx enabled="true"/>
+        </metrics>
+
+        <properties>
+            <property name="hazelcast.shutdownhook.policy">GRACEFUL</property>
+            <property name="hazelcast.graceful.shutdown.max.wait">600</property>
+            <property name="hazelcast.logging.type">slf4j</property>
+            <property name="hazelcast.health.monitoring.level">NOISY</property>
+            <property name="hazelcast.health.monitoring.delay.seconds">30</property>
+            <property name="hazelcast.discovery.enabled">true</property>
+            <property name="hazelcast.kubernetes.service-name">hazelcast</property>
+            <property name="hazelcast.kubernetes.namespace">chaos-lab</property>
+        </properties>
+
+    </hazelcast>
+
+---
+# Service for Hazelcast cluster discovery
+apiVersion: v1
+kind: Service
+metadata:
+  name: hazelcast
+  namespace: chaos-lab
+  labels:
+    app: hazelcast
+    component: cache
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8080"
+    prometheus.io/path: "/hazelcast/health"
+spec:
+  clusterIP: None  # Headless service for cluster discovery
+  ports:
+  - port: 5701
+    targetPort: 5701
+    name: hazelcast
+  - port: 8080
+    targetPort: 8080
+    name: http
+  selector:
+    app: hazelcast
+
+---
+# Service for external access to Hazelcast
+apiVersion: v1
+kind: Service
+metadata:
+  name: hazelcast-external
+  namespace: chaos-lab
+  labels:
+    app: hazelcast
+    component: cache
+spec:
+  type: ClusterIP
+  ports:
+  - port: 5701
+    targetPort: 5701
+    name: hazelcast
+  - port: 8080
+    targetPort: 8080
+    name: http
+  selector:
+    app: hazelcast
+
+---
+# Deployment for Hazelcast cluster
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hazelcast
+  namespace: chaos-lab
+  labels:
+    app: hazelcast
+    component: cache
+    chaos: "true"  # Enable chaos engineering targeting
+spec:
+  replicas: 2  # Configurable replica count
+  selector:
+    matchLabels:
+      app: hazelcast
+  template:
+    metadata:
+      labels:
+        app: hazelcast
+        component: cache
+        chaos: "true"  # Enable chaos engineering targeting
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/hazelcast/health"
+    spec:
+      serviceAccountName: hazelcast
+      containers:
+      - name: hazelcast
+        image: hazelcast/hazelcast:5.3
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5701
+          name: hazelcast
+        - containerPort: 8080
+          name: http
+        env:
+        - name: JAVA_OPTS
+          value: "-Dhazelcast.config=/data/hazelcast/hazelcast.xml -Xms512m -Xmx1g"
+        - name: HZ_CLUSTERNAME
+          value: "chaos-lab-cluster"
+        - name: HZ_NETWORK_KUBERNETES_ENABLED
+          value: "true"
+        - name: HZ_NETWORK_KUBERNETES_NAMESPACE
+          value: "chaos-lab"
+        - name: HZ_NETWORK_KUBERNETES_SERVICE_NAME
+          value: "hazelcast"
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        volumeMounts:
+        - name: hazelcast-config
+          mountPath: /data/hazelcast
+          readOnly: true
+        livenessProbe:
+          tcpSocket:
+            port: 5701
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          tcpSocket:
+            port: 5701
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        startupProbe:
+          tcpSocket:
+            port: 5701
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 12
+      volumes:
+      - name: hazelcast-config
+        configMap:
+          name: hazelcast-config
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+
+---
+# ServiceAccount for Hazelcast Kubernetes discovery
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hazelcast
+  namespace: chaos-lab
+  labels:
+    app: hazelcast
+    component: cache
+
+---
+# ClusterRole for Hazelcast Kubernetes discovery
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hazelcast-cluster-role
+  labels:
+    app: hazelcast
+    component: cache
+rules:
+- apiGroups: [""]
+  resources: ["endpoints", "pods", "nodes", "services"]
+  verbs: ["get", "list"]
+
+---
+# ClusterRoleBinding for Hazelcast Kubernetes discovery
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hazelcast-cluster-role-binding
+  labels:
+    app: hazelcast
+    component: cache
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hazelcast-cluster-role
+subjects:
+- kind: ServiceAccount
+  name: hazelcast
+  namespace: chaos-lab
+
+---
+# HorizontalPodAutoscaler for Hazelcast (optional)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: hazelcast-hpa
+  namespace: chaos-lab
+  labels:
+    app: hazelcast
+    component: cache
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: hazelcast
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 100
+        periodSeconds: 60
+---
+# ServiceMonitor for Prometheus scraping (if using Prometheus Operator)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: hazelcast
+  namespace: chaos-lab
+  labels:
+    app: hazelcast
+    component: cache
+spec:
+  selector:
+    matchLabels:
+      app: hazelcast
+  endpoints:
+  - port: http
+    path: /hazelcast/health
+    interval: 15s
+    scrapeTimeout: 10s

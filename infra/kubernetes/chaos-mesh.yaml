@@ -1,0 +1,430 @@
+# Chaos Mesh Installation and Configuration for Chaos Engineering Lab
+# Using official Chaos Mesh installation approach
+---
+# Namespace for Chaos Mesh (separate from chaos-lab for isolation)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chaos-mesh
+  labels:
+    name: chaos-mesh
+    purpose: chaos-engineering-operator
+
+---
+# ServiceAccount for Chaos Mesh
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: chaos-controller-manager
+  namespace: chaos-mesh
+
+---
+# ClusterRole for Chaos Mesh with necessary permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chaos-mesh-chaos-controller-manager-cluster-level
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints", "persistentvolumeclaims", "events", "configmaps", "secrets", "nodes"]
+  verbs: ["*"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "daemonsets", "replicasets", "statefulsets"]
+  verbs: ["*"]
+- apiGroups: ["chaos-mesh.org"]
+  resources: ["*"]
+  verbs: ["*"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["networkpolicies"]
+  verbs: ["get", "list", "create", "update", "patch", "delete"]
+
+---
+# ClusterRoleBinding for Chaos Mesh
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: chaos-mesh-chaos-controller-manager-cluster-level
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: chaos-mesh-chaos-controller-manager-cluster-level
+subjects:
+- kind: ServiceAccount
+  name: chaos-controller-manager
+  namespace: chaos-mesh
+
+---
+# Role for Chaos Mesh in chaos-lab namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chaos-mesh-chaos-lab-role
+  namespace: chaos-lab
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints", "persistentvolumeclaims", "events", "configmaps", "secrets"]
+  verbs: ["*"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "daemonsets", "replicasets", "statefulsets"]
+  verbs: ["*"]
+- apiGroups: ["chaos-mesh.org"]
+  resources: ["*"]
+  verbs: ["*"]
+
+---
+# RoleBinding for Chaos Mesh in chaos-lab namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: chaos-mesh-chaos-lab-binding
+  namespace: chaos-lab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: chaos-mesh-chaos-lab-role
+subjects:
+- kind: ServiceAccount
+  name: chaos-controller-manager
+  namespace: chaos-mesh
+
+---
+# Deployment for Chaos Mesh Controller Manager
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chaos-controller-manager
+  namespace: chaos-mesh
+  labels:
+    app: chaos-controller-manager
+    component: chaos-engineering
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chaos-controller-manager
+  template:
+    metadata:
+      labels:
+        app: chaos-controller-manager
+        component: chaos-engineering
+    spec:
+      serviceAccountName: chaos-controller-manager
+      containers:
+      - name: manager
+        image: ghcr.io/chaos-mesh/chaos-mesh:v2.8.0
+        imagePullPolicy: IfNotPresent
+        args:
+        - --metrics-addr=0.0.0.0:10080
+        - --enable-leader-election
+        - --leader-election-namespace=chaos-mesh
+        ports:
+        - containerPort: 9443
+          name: webhook-server
+          protocol: TCP
+        - containerPort: 10080
+          name: metrics
+          protocol: TCP
+        env:
+        - name: NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: TEMPLATE_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: ALLOW_HOST_NETWORK_TESTING
+          value: "false"
+        - name: TARGET_NAMESPACE
+          value: "chaos-lab"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: webhook-certs
+          mountPath: /tmp/k8s-webhook-server/serving-certs
+          readOnly: true
+        - name: config
+          mountPath: /etc/chaos-mesh
+          readOnly: true
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+      volumes:
+      - name: webhook-certs
+        emptyDir: {}
+      - name: config
+        configMap:
+          name: chaos-mesh-config
+      terminationGracePeriodSeconds: 10
+
+---
+# Service for Chaos Mesh Controller Manager
+apiVersion: v1
+kind: Service
+metadata:
+  name: chaos-controller-manager-service
+  namespace: chaos-mesh
+  labels:
+    app: chaos-controller-manager
+    component: chaos-engineering
+spec:
+  ports:
+  - name: webhook-server
+    port: 443
+    targetPort: 9443
+  - name: metrics
+    port: 10080
+    targetPort: 10080
+  selector:
+    app: chaos-controller-manager
+
+---
+# DaemonSet for Chaos Daemon (required for pod-level chaos)
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: chaos-daemon
+  namespace: chaos-mesh
+  labels:
+    app: chaos-daemon
+    component: chaos-engineering
+spec:
+  selector:
+    matchLabels:
+      app: chaos-daemon
+  template:
+    metadata:
+      labels:
+        app: chaos-daemon
+        component: chaos-engineering
+    spec:
+      serviceAccountName: chaos-controller-manager
+      hostNetwork: false  # Disable host network for security
+      hostPID: true
+      containers:
+      - name: chaos-daemon
+        image: ghcr.io/chaos-mesh/chaos-daemon:v2.8.0
+        imagePullPolicy: IfNotPresent
+        args:
+        - --runtime=containerd
+        - --runtime-socket-path=/run/containerd/containerd.sock
+        env:
+        - name: RUNTIME
+          value: "containerd"
+        - name: SOCKET_PATH
+          value: "/run/containerd/containerd.sock"
+        ports:
+        - containerPort: 31767
+          name: grpc
+          protocol: TCP
+        - containerPort: 31766
+          name: http
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        securityContext:
+          privileged: true
+        volumeMounts:
+        - name: socket-path
+          mountPath: /run/containerd/containerd.sock
+        - name: sys-path
+          mountPath: /sys
+        - name: dev-path
+          mountPath: /dev
+        livenessProbe:
+          httpGet:
+            path: /api/ping
+            port: 31766
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /api/ping
+            port: 31766
+          initialDelaySeconds: 5
+          periodSeconds: 10
+      volumes:
+      - name: socket-path
+        hostPath:
+          path: /run/containerd/containerd.sock
+      - name: sys-path
+        hostPath:
+          path: /sys
+      - name: dev-path
+        hostPath:
+          path: /dev
+      tolerations:
+      - effect: NoSchedule
+        operator: Exists
+
+---
+# Service for Chaos Daemon
+apiVersion: v1
+kind: Service
+metadata:
+  name: chaos-daemon-service
+  namespace: chaos-mesh
+  labels:
+    app: chaos-daemon
+    component: chaos-engineering
+spec:
+  clusterIP: None
+  ports:
+  - name: grpc
+    port: 31767
+    targetPort: 31767
+  - name: http
+    port: 31766
+    targetPort: 31766
+  selector:
+    app: chaos-daemon
+---
+# ConfigMap for Chaos Mesh configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chaos-mesh-config
+  namespace: chaos-mesh
+data:
+  config.yaml: |
+    chaosDaemon:
+      runtime: containerd
+      socketPath: /run/containerd/containerd.sock
+    bpfki:
+      create: false
+    enableProfiling: true
+    enableCtrlServer: true
+
+---
+# ValidatingAdmissionWebhook for Chaos Mesh
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionWebhookConfiguration
+metadata:
+  name: chaos-mesh-validation
+webhooks:
+- name: podchaos.chaos-mesh.org
+  clientConfig:
+    service:
+      name: chaos-controller-manager-service
+      namespace: chaos-mesh
+      path: "/validate-chaos-mesh-org-v1alpha1-podchaos"
+  rules:
+  - operations: ["CREATE", "UPDATE"]
+    apiGroups: ["chaos-mesh.org"]
+    apiVersions: ["v1alpha1"]
+    resources: ["podchaos"]
+  admissionReviewVersions: ["v1", "v1beta1"]
+  sideEffects: None
+  failurePolicy: Fail
+- name: networkchaos.chaos-mesh.org
+  clientConfig:
+    service:
+      name: chaos-controller-manager-service
+      namespace: chaos-mesh
+      path: "/validate-chaos-mesh-org-v1alpha1-networkchaos"
+  rules:
+  - operations: ["CREATE", "UPDATE"]
+    apiGroups: ["chaos-mesh.org"]
+    apiVersions: ["v1alpha1"]
+    resources: ["networkchaos"]
+  admissionReviewVersions: ["v1", "v1beta1"]
+  sideEffects: None
+  failurePolicy: Fail
+- name: stresschaos.chaos-mesh.org
+  clientConfig:
+    service:
+      name: chaos-controller-manager-service
+      namespace: chaos-mesh
+      path: "/validate-chaos-mesh-org-v1alpha1-stresschaos"
+  rules:
+  - operations: ["CREATE", "UPDATE"]
+    apiGroups: ["chaos-mesh.org"]
+    apiVersions: ["v1alpha1"]
+    resources: ["stresschaos"]
+  admissionReviewVersions: ["v1", "v1beta1"]
+  sideEffects: None
+  failurePolicy: Fail
+
+---
+# MutatingAdmissionWebhook for Chaos Mesh
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionWebhookConfiguration
+metadata:
+  name: chaos-mesh-mutation
+webhooks:
+- name: podchaos.chaos-mesh.org
+  clientConfig:
+    service:
+      name: chaos-controller-manager-service
+      namespace: chaos-mesh
+      path: "/mutate-chaos-mesh-org-v1alpha1-podchaos"
+  rules:
+  - operations: ["CREATE", "UPDATE"]
+    apiGroups: ["chaos-mesh.org"]
+    apiVersions: ["v1alpha1"]
+    resources: ["podchaos"]
+  admissionReviewVersions: ["v1", "v1beta1"]
+  sideEffects: None
+  failurePolicy: Fail
+---
+# ValidatingAdmissionWebhook for Chaos Mesh
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionWebhook
+metadata:
+  name: chaos-mesh-validation
+webhooks:
+- name: chaos-mesh-validation-auth.chaos-mesh.org
+  clientConfig:
+    service:
+      name: chaos-controller-manager-service
+      namespace: chaos-mesh
+      path: "/validate-auth"
+  rules:
+  - operations: ["CREATE", "UPDATE"]
+    apiGroups: ["chaos-mesh.org"]
+    apiVersions: ["v1alpha1"]
+    resources: ["*"]
+  admissionReviewVersions: ["v1", "v1beta1"]
+  sideEffects: None
+  failurePolicy: Fail
+
+---
+# MutatingAdmissionWebhook for Chaos Mesh
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionWebhook
+metadata:
+  name: chaos-mesh-mutation
+webhooks:
+- name: chaos-mesh-mutation-auth.chaos-mesh.org
+  clientConfig:
+    service:
+      name: chaos-controller-manager-service
+      namespace: chaos-mesh
+      path: "/mutate-auth"
+  rules:
+  - operations: ["CREATE", "UPDATE"]
+    apiGroups: ["chaos-mesh.org"]
+    apiVersions: ["v1alpha1"]
+    resources: ["*"]
+  admissionReviewVersions: ["v1", "v1beta1"]
+  sideEffects: None
+  failurePolicy: Fail

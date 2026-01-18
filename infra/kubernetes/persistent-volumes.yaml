@@ -1,0 +1,87 @@
+# Persistent Volume configurations for Kubernetes
+# Supports both KIND clusters and Docker Desktop Kubernetes
+---
+# Storage Class for local persistent volumes (KIND)
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: chaos-lab-local
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+
+---
+# Persistent Volume for Cassandra data (KIND only)
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: cassandra-pv-0
+  labels:
+    app: cassandra
+    instance: cassandra-0
+    storage-type: local
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Delete
+  storageClassName: chaos-lab-local
+  local:
+    path: /data/cassandra-0
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: Exists
+
+---
+# Persistent Volume for Grafana data (KIND only)
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: grafana-pv
+  labels:
+    app: grafana
+    storage-type: local
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Delete
+  storageClassName: chaos-lab-local
+  local:
+    path: /data/grafana
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: Exists
+
+---
+# Persistent Volume for Prometheus data (KIND only)
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: prometheus-pv
+  labels:
+    app: prometheus
+    storage-type: local
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Delete
+  storageClassName: chaos-lab-local
+  local:
+    path: /data/prometheus
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: Exists

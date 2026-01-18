@@ -1,0 +1,294 @@
+version: '3.8'
+
+services:
+  # Target Demo Application
+  target-demo:
+    build:
+      context: ./apps/target-demo
+      dockerfile: Dockerfile
+    container_name: chaos-lab-target-demo
+    labels:
+      - "chaos=true"
+      - "component=target-demo"
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - CASSANDRA_CONTACT_POINTS=cassandra:9042
+      - HAZELCAST_CLUSTER_MEMBERS=hazelcast:5701
+      - MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,prometheus,info
+      - MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS=always
+      - MANAGEMENT_METRICS_EXPORT_PROMETHEUS_ENABLED=true
+    depends_on:
+      cassandra:
+        condition: service_healthy
+      hazelcast:
+        condition: service_healthy
+    networks:
+      - lab-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+
+  # Cassandra Database
+  cassandra:
+    build:
+      context: ./infra/cassandra
+      dockerfile: Dockerfile
+    image: chaos-lab-cassandra:latest
+    container_name: chaos-lab-cassandra
+    labels:
+      - "chaos=true"
+      - "component=cassandra"
+    cap_add:
+      - NET_ADMIN
+    environment:
+      - CASSANDRA_CLUSTER_NAME=chaos-lab-cluster
+      - CASSANDRA_DC=datacenter1
+      - CASSANDRA_RACK=rack1
+      - CASSANDRA_ENDPOINT_SNITCH=GossipingPropertyFileSnitch
+      - CASSANDRA_NUM_TOKENS=256
+      - MAX_HEAP_SIZE=512M
+      - HEAP_NEWSIZE=100M
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+      - ./infra/cassandra/init:/docker-entrypoint-initdb.d
+    networks:
+      - lab-network
+    healthcheck:
+      test: ["CMD", "cqlsh", "-e", "describe keyspaces"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+
+  # Hazelcast In-Memory Data Grid
+  hazelcast:
+    build:
+      context: ./infra/hazelcast
+      dockerfile: Dockerfile
+    image: chaos-lab-hazelcast:latest
+    container_name: chaos-lab-hazelcast
+    labels:
+      - "chaos=true"
+      - "component=hazelcast"
+    cap_add:
+      - NET_ADMIN
+    environment:
+      - JAVA_OPTS=-Dhazelcast.shutdownhook.policy=GRACEFUL -Dhazelcast.graceful.shutdown.max.wait=600
+      - HZ_NETWORK_PUBLICADDRESS=hazelcast:5701
+      - HZ_CLUSTERNAME=chaos-lab-cluster
+    volumes:
+      - ./infra/hazelcast/hazelcast.xml:/opt/hazelcast/config/hazelcast.xml
+    networks:
+      - lab-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5701/hazelcast/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  # Prometheus Monitoring
+  prometheus:
+    image: prom/prometheus:v2.48.1
+    container_name: chaos-lab-prometheus
+    labels:
+      - "chaos=false"
+      - "component=observability"
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./observability/prometheus/rules:/etc/prometheus/rules
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=7d'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+    networks:
+      - lab-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  # Grafana Visualization
+  grafana:
+    image: grafana/grafana:10.2.3
+    container_name: chaos-lab-grafana
+    labels:
+      - "chaos=false"
+      - "component=observability"
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=chaos123
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks:
+      - lab-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  # Loki Log Aggregation (Optional)
+  loki:
+    image: grafana/loki:2.9.4
+    container_name: chaos-lab-loki
+    labels:
+      - "chaos=false"
+      - "component=observability"
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./observability/loki/loki.yml:/etc/loki/local-config.yaml
+      - loki-data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - lab-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3100/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    profiles:
+      - logging
+
+  # Promtail Log Collection (Optional)
+  promtail:
+    image: grafana/promtail:2.9.4
+    container_name: chaos-lab-promtail
+    labels:
+      - "chaos=false"
+      - "component=observability"
+    volumes:
+      - ./observability/promtail/promtail.yml:/etc/promtail/config.yml
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    networks:
+      - lab-network
+    restart: unless-stopped
+    profiles:
+      - logging
+
+  # cAdvisor for container metrics
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.47.2
+    container_name: chaos-lab-cadvisor
+    labels:
+      - "chaos=false"
+      - "component=observability"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    ports:
+      - "8081:8080"
+    networks:
+      - lab-network
+    privileged: true
+    devices:
+      - /dev/kmsg
+    restart: unless-stopped
+
+  # Node Exporter for system metrics
+  node-exporter:
+    image: prom/node-exporter:v1.7.0
+    container_name: chaos-lab-node-exporter
+    labels:
+      - "chaos=false"
+      - "component=observability"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.rootfs=/rootfs'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    ports:
+      - "9100:9100"
+    networks:
+      - lab-network
+    restart: unless-stopped
+
+  # Pumba Chaos Engineering Tool
+  # Note: Pumba is run directly from the host using chaos/pumba/run-chaos.sh
+  # No need for a long-running container
+  # pumba:
+  #   image: gaiaadm/pumba:0.9.0
+  #   container_name: chaos-lab-pumba
+  #   profiles:
+  #     - chaos
+
+  # k6 Load Generator
+  k6:
+    image: grafana/k6:0.47.0
+    container_name: chaos-lab-k6
+    labels:
+      - "chaos=false"
+      - "component=load-generator"
+    volumes:
+      - ./scripts/k6:/scripts
+    networks:
+      - lab-network
+    profiles:
+      - load-testing
+
+networks:
+  lab-network:
+    driver: bridge
+    name: chaos-lab-network
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "true"
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.driver.mtu: "1500"
+
+volumes:
+  cassandra-data:
+    name: chaos-lab-cassandra-data
+  prometheus-data:
+    name: chaos-lab-prometheus-data
+  grafana-data:
+    name: chaos-lab-grafana-data
+  loki-data:
+    name: chaos-lab-loki-data

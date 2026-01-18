@@ -1,0 +1,94 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: target-demo
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: always
+    prometheus:
+      enabled: true
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      percentiles:
+        http.server.requests: 0.5,0.95,0.99
+      slo:
+        http.server.requests: 10ms,50ms,100ms,200ms,500ms,1s,2s
+
+# Cassandra configuration
+cassandra:
+  contact-points: cassandra:9042
+  local-datacenter: datacenter1
+  keyspace: chaos_lab
+  connection:
+    pool-size: 10
+    timeout: 5000
+    retry-attempts: 3
+
+# Hazelcast configuration
+hazelcast:
+  cluster-name: chaos-lab-cluster
+  members: hazelcast:5701
+  connection:
+    timeout: 5000
+    retry-attempts: 3
+
+# Chaos configuration
+chaos:
+  latency:
+    enabled: false
+    min-delay: 100
+    max-delay: 500
+
+# Resilience4j configuration
+resilience4j:
+  circuitbreaker:
+    instances:
+      cassandra:
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        permitted-number-of-calls-in-half-open-state: 3
+        register-health-indicator: true
+      hazelcast:
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        permitted-number-of-calls-in-half-open-state: 3
+        register-health-indicator: true
+  retry:
+    instances:
+      cassandra:
+        max-attempts: 3
+        wait-duration: 500ms
+        retry-exceptions:
+          - java.lang.Exception
+        register-health-indicator: true
+      hazelcast:
+        max-attempts: 3
+        wait-duration: 500ms
+        retry-exceptions:
+          - java.lang.Exception
+        register-health-indicator: true
+
+logging:
+  level:
+    com.chaoslab: DEBUG
+    com.datastax.oss.driver: INFO
+    com.hazelcast: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"

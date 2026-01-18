@@ -6,14 +6,14 @@ This implementation plan creates a portable local chaos engineering laboratory s
 
 ## Tasks
 
-- [-] 1. Set up project structure and repository layout
+- [x] 1. Set up project structure and repository layout
   - Create monorepo directory structure: /apps, /chaos, /observability, /infra, /scripts
   - Initialize Git repository with appropriate .gitignore
   - Create README with project overview and quick start guide
   - _Requirements: 8.1_
 
-- [ ] 2. Implement Spring Boot WebFlux demo application
-  - [ ] 2.1 Create Spring Boot WebFlux project with dependencies
+- [-] 2. Implement Spring Boot WebFlux demo application
+  - [x] 2.1 Create Spring Boot WebFlux project with dependencies
     - Set up Maven/Gradle project with Spring Boot WebFlux, Cassandra driver, Hazelcast client
     - Configure Spring Actuator with Prometheus metrics endpoint
     - Implement basic application structure and configuration classes
@@ -23,7 +23,7 @@ This implementation plan creates a portable local chaos engineering laboratory s
     - **Property 2: Metrics endpoint accessibility**
     - **Validates: Requirements 2.2**
 
-  - [ ] 2.3 Implement Cassandra integration with resilience patterns
+  - [x] 2.3 Implement Cassandra integration with resilience patterns
     - Create Cassandra repository layer with reactive drivers
     - Implement configurable connection pools, timeouts, and retry logic
     - Add circuit breaker pattern for Cassandra operations
@@ -33,13 +33,13 @@ This implementation plan creates a portable local chaos engineering laboratory s
     - **Property 11: Configuration consistency**
     - **Validates: Requirements 2.4**
 
-  - [ ] 2.5 Implement Hazelcast integration with caching patterns
+  - [x] 2.5 Implement Hazelcast integration with caching patterns
     - Configure Hazelcast client with cluster discovery
     - Implement distributed caching operations
     - Add health checks and metrics for Hazelcast operations
     - _Requirements: 2.4, 2.5_
 
-  - [ ] 2.6 Add application-level latency injection via feature flags
+  - [x] 2.6 Add application-level latency injection via feature flags
     - Implement feature flag system for chaos testing
     - Add configurable artificial delays in request processing
     - Ensure latency injection doesn't affect dependency calls
@@ -49,8 +49,8 @@ This implementation plan creates a portable local chaos engineering laboratory s
     - **Property 8: Load generation coverage**
     - **Validates: Requirements 7.4**
 
-- [ ] 3. Create Docker Compose infrastructure
-  - [ ] 3.1 Implement Docker Compose configuration for all services
+- [x] 3. Create Docker Compose infrastructure
+  - [x] 3.1 Implement Docker Compose configuration for all services
     - Create docker-compose.yml with target-demo, Cassandra, Hazelcast services
     - Configure isolated lab-network with no host network access
     - Set up service dependencies and health checks
@@ -60,7 +60,7 @@ This implementation plan creates a portable local chaos engineering laboratory s
     - **Property 1: Network isolation enforcement**
     - **Validates: Requirements 1.1, 4.3**
 
-  - [ ] 3.3 Add Pumba chaos engineering service
+  - [x] 3.3 Add Pumba chaos engineering service
     - Configure Pumba container with Docker socket access
     - Implement label-based targeting with chaos=true selectors
     - Create network emulation and container lifecycle chaos capabilities
@@ -70,7 +70,7 @@ This implementation plan creates a portable local chaos engineering laboratory s
     - **Property 2: Resource targeting safety**
     - **Validates: Requirements 3.2, 4.2, 2.3**
 
-  - [ ] 3.5 Configure observability stack (Prometheus, Grafana, Loki)
+  - [x] 3.5 Configure observability stack (Prometheus, Grafana, Loki)
     - Set up Prometheus with service discovery and scraping configuration
     - Configure Grafana with pre-built dashboards for chaos experiments
     - Add Loki and Promtail for log aggregation (optional)
@@ -80,20 +80,20 @@ This implementation plan creates a portable local chaos engineering laboratory s
     - **Property 5: Metrics collection completeness**
     - **Validates: Requirements 5.2, 5.3, 5.4, 5.5**
 
-- [ ] 4. Create Kubernetes (KIND) infrastructure
-  - [ ] 4.1 Implement KIND cluster configuration
+- [x] 4. Create Kubernetes (KIND) infrastructure
+  - [x] 4.1 Implement KIND cluster configuration
     - Create kind-config.yaml with appropriate node configuration
     - Set up chaos-lab namespace with resource quotas and network policies
     - Configure local persistent volume strategies for StatefulSets
     - _Requirements: 1.2, 10.3_
 
-  - [ ] 4.2 Create Kubernetes manifests for target application
+  - [x] 4.2 Create Kubernetes manifests for target application
     - Implement Deployment, Service, and ConfigMap for target-demo
     - Configure resource limits, health checks, and chaos labels
     - Set up horizontal pod autoscaling if needed
     - _Requirements: 1.2, 8.3_
 
-  - [ ] 4.3 Create Cassandra StatefulSet with persistent storage
+  - [x] 4.3 Create Cassandra StatefulSet with persistent storage
     - Implement StatefulSet with persistent volume claims
     - Configure Cassandra cluster settings for single-node local deployment
     - Add init containers for data seeding
@@ -103,13 +103,13 @@ This implementation plan creates a portable local chaos engineering laboratory s
     - **Property 12: Data seeding repeatability**
     - **Validates: Requirements 10.1, 10.4**
 
-  - [ ] 4.5 Create Hazelcast Deployment with cluster configuration
+  - [x] 4.5 Create Hazelcast Deployment with cluster configuration
     - Implement Deployment with configurable replica count
     - Configure Hazelcast Kubernetes discovery
     - Add cluster health monitoring and metrics
     - _Requirements: 1.2_
 
-  - [ ] 4.6 Deploy Chaos Mesh for Kubernetes chaos engineering
+  - [x] 4.6 Deploy Chaos Mesh for Kubernetes chaos engineering
     - Install Chaos Mesh CRDs and operator
     - Configure RBAC permissions for chaos-lab namespace
     - Implement experiment templates for network and pod chaos
@@ -119,7 +119,7 @@ This implementation plan creates a portable local chaos engineering laboratory s
     - **Property 7: Context safety validation**
     - **Validates: Requirements 4.5**
 
-  - [ ] 4.8 Deploy observability stack in Kubernetes
+  - [x] 4.8 Deploy observability stack in Kubernetes
     - Install Prometheus operator or deploy Prometheus manually
     - Configure Grafana with persistent storage and dashboards
     - Set up service monitors for all components

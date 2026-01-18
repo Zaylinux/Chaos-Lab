@@ -1,0 +1,301 @@
+# Chaos Mesh Experiment Templates for Chaos Engineering Lab
+# Predefined chaos experiments for network and pod disruption
+---
+# Network Latency Experiment Template - Cassandra
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: cassandra-network-latency
+  namespace: chaos-lab
+  labels:
+    experiment: network-latency
+    target: cassandra
+    chaos: "true"
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      app: cassandra
+      chaos: "true"
+  delay:
+    latency: "100ms"
+    correlation: "100"
+    jitter: "10ms"
+  direction: to
+  target:
+    mode: all
+    selector:
+      namespaces:
+      - chaos-lab
+      labelSelectors:
+        app: target-demo
+        chaos: "true"
+  duration: "5m"
+
+---
+# Network Packet Loss Experiment Template
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: dependency-packet-loss
+  namespace: chaos-lab
+  labels:
+    experiment: packet-loss
+    target: dependencies
+    chaos: "true"
+spec:
+  action: loss
+  mode: all
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      component: application
+      chaos: "true"
+  loss:
+    loss: "10"
+    correlation: "25"
+  direction: to
+  target:
+    mode: all
+    selector:
+      namespaces:
+      - chaos-lab
+      labelSelectors:
+        component: database,cache
+        chaos: "true"
+  duration: "3m"
+
+---
+# Pod Kill Experiment Template - Cassandra
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: cassandra-pod-kill
+  namespace: chaos-lab
+  labels:
+    experiment: pod-kill
+    target: cassandra
+    chaos: "true"
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      app: cassandra
+      chaos: "true"
+  gracePeriod: 30
+
+---
+# Pod Failure Experiment Template - Hazelcast
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: hazelcast-pod-failure
+  namespace: chaos-lab
+  labels:
+    experiment: pod-failure
+    target: hazelcast
+    chaos: "true"
+spec:
+  action: pod-failure
+  mode: one
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      app: hazelcast
+      chaos: "true"
+  duration: "2m"
+
+---
+# Stress Test Experiment Template - Target Application
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: target-demo-cpu-stress
+  namespace: chaos-lab
+  labels:
+    experiment: cpu-stress
+    target: target-demo
+    chaos: "true"
+spec:
+  mode: one
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      app: target-demo
+      chaos: "true"
+  stressors:
+    cpu:
+      workers: 2
+      load: 80
+  duration: "3m"
+
+---
+# Memory Stress Experiment Template
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: target-demo-memory-stress
+  namespace: chaos-lab
+  labels:
+    experiment: memory-stress
+    target: target-demo
+    chaos: "true"
+spec:
+  mode: one
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      app: target-demo
+      chaos: "true"
+  stressors:
+    memory:
+      workers: 1
+      size: "256MB"
+  duration: "2m"
+
+---
+# Network Partition Experiment Template
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: network-partition
+  namespace: chaos-lab
+  labels:
+    experiment: network-partition
+    target: all-services
+    chaos: "true"
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      app: target-demo
+      chaos: "true"
+  direction: both
+  target:
+    mode: all
+    selector:
+      namespaces:
+      - chaos-lab
+      labelSelectors:
+        component: database
+        chaos: "true"
+  duration: "1m"
+
+---
+# I/O Delay Experiment Template - Cassandra
+apiVersion: chaos-mesh.org/v1alpha1
+kind: IOChaos
+metadata:
+  name: cassandra-io-delay
+  namespace: chaos-lab
+  labels:
+    experiment: io-delay
+    target: cassandra
+    chaos: "true"
+spec:
+  action: delay
+  mode: one
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      app: cassandra
+      chaos: "true"
+  volumePath: /var/lib/cassandra
+  path: "/var/lib/cassandra/**/*"
+  delay: "100ms"
+  percent: 50
+  duration: "2m"
+
+---
+# Time Chaos Experiment Template
+apiVersion: chaos-mesh.org/v1alpha1
+kind: TimeChaos
+metadata:
+  name: time-skew
+  namespace: chaos-lab
+  labels:
+    experiment: time-skew
+    target: target-demo
+    chaos: "true"
+spec:
+  mode: one
+  selector:
+    namespaces:
+    - chaos-lab
+    labelSelectors:
+      app: target-demo
+      chaos: "true"
+  timeOffset: "10s"
+  duration: "1m"
+
+---
+# Workflow for Complex Multi-Step Experiment
+apiVersion: chaos-mesh.org/v1alpha1
+kind: Workflow
+metadata:
+  name: complex-chaos-workflow
+  namespace: chaos-lab
+  labels:
+    experiment: complex-workflow
+    target: all-services
+    chaos: "true"
+spec:
+  entry: network-then-pod-chaos
+  templates:
+  - name: network-then-pod-chaos
+    templateType: Serial
+    children:
+    - network-latency-step
+    - pod-kill-step
+  - name: network-latency-step
+    templateType: NetworkChaos
+    deadline: 5m
+    networkChaos:
+      action: delay
+      mode: all
+      selector:
+        namespaces:
+        - chaos-lab
+        labelSelectors:
+          app: cassandra
+          chaos: "true"
+      delay:
+        latency: "200ms"
+        correlation: "100"
+      direction: to
+      target:
+        mode: all
+        selector:
+          namespaces:
+          - chaos-lab
+          labelSelectors:
+            app: target-demo
+            chaos: "true"
+      duration: "3m"
+  - name: pod-kill-step
+    templateType: PodChaos
+    deadline: 2m
+    podChaos:
+      action: pod-kill
+      mode: one
+      selector:
+        namespaces:
+        - chaos-lab
+        labelSelectors:
+          app: hazelcast
+          chaos: "true"
+      gracePeriod: 30

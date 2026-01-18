@@ -1,0 +1,411 @@
+# Prometheus Deployment for Chaos Engineering Lab
+# Metrics collection and monitoring for chaos experiments
+---
+# ConfigMap for Prometheus configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: chaos-lab
+  labels:
+    app: prometheus
+    component: monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+      external_labels:
+        cluster: 'chaos-lab'
+        environment: 'local'
+
+    rule_files:
+    - "/etc/prometheus/rules/*.yml"
+
+    scrape_configs:
+    # Prometheus self-monitoring
+    - job_name: 'prometheus'
+      static_configs:
+      - targets: ['localhost:9090']
+
+    # Kubernetes API server
+    - job_name: 'kubernetes-apiservers'
+      kubernetes_sd_configs:
+      - role: endpoints
+        namespaces:
+          names:
+          - default
+      scheme: https
+      tls_config:
+        ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        insecure_skip_verify: true
+      bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+        action: keep
+        regex: default;kubernetes;https
+
+    # Kubernetes nodes
+    - job_name: 'kubernetes-nodes'
+      kubernetes_sd_configs:
+      - role: node
+      scheme: https
+      tls_config:
+        ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        insecure_skip_verify: true
+      bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+      relabel_configs:
+      - action: labelmap
+        regex: __meta_kubernetes_node_label_(.+)
+
+    # Kubernetes pods with prometheus.io/scrape annotation
+    - job_name: 'kubernetes-pods'
+      kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+          - chaos-lab
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: true
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+      - action: labelmap
+        regex: __meta_kubernetes_pod_label_(.+)
+      - source_labels: [__meta_kubernetes_namespace]
+        action: replace
+        target_label: kubernetes_namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        action: replace
+        target_label: kubernetes_pod_name
+
+    # Target Demo Application
+    - job_name: 'target-demo'
+      kubernetes_sd_configs:
+      - role: service
+        namespaces:
+          names:
+          - chaos-lab
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_service_label_app]
+        action: keep
+        regex: target-demo
+      - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+        action: keep
+        regex: true
+      - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+
+    # Hazelcast
+    - job_name: 'hazelcast'
+      kubernetes_sd_configs:
+      - role: service
+        namespaces:
+          names:
+          - chaos-lab
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_service_label_app]
+        action: keep
+        regex: hazelcast
+      - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+        action: keep
+        regex: true
+      - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+
+    # Cassandra (if JMX exporter is available)
+    - job_name: 'cassandra'
+      kubernetes_sd_configs:
+      - role: service
+        namespaces:
+          names:
+          - chaos-lab
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_service_label_app]
+        action: keep
+        regex: cassandra
+      - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+        action: keep
+        regex: true
+      - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+
+  # Recording rules for SLI calculations
+  chaos-lab-rules.yml: |
+    groups:
+    - name: chaos-lab-sli
+      interval: 30s
+      rules:
+      # Application SLI metrics
+      - record: chaos_lab:http_request_rate
+        expr: sum(rate(http_requests_total[1m])) by (job, instance)
+      
+      - record: chaos_lab:http_error_rate
+        expr: sum(rate(http_requests_total{status=~"5.."}[1m])) by (job, instance) / sum(rate(http_requests_total[1m])) by (job, instance)
+      
+      - record: chaos_lab:http_latency_p50
+        expr: histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket[1m])) by (job, instance, le))
+      
+      - record: chaos_lab:http_latency_p95
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[1m])) by (job, instance, le))
+      
+      - record: chaos_lab:http_latency_p99
+        expr: histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[1m])) by (job, instance, le))
+
+      # Cassandra SLI metrics
+      - record: chaos_lab:cassandra_request_rate
+        expr: sum(rate(cassandra_requests_total[1m])) by (job, instance, operation)
+      
+      - record: chaos_lab:cassandra_error_rate
+        expr: sum(rate(cassandra_requests_total{status!="success"}[1m])) by (job, instance, operation) / sum(rate(cassandra_requests_total[1m])) by (job, instance, operation)
+
+      # Hazelcast SLI metrics
+      - record: chaos_lab:hazelcast_operation_rate
+        expr: sum(rate(hazelcast_operations_total[1m])) by (job, instance, operation)
+      
+      - record: chaos_lab:hazelcast_cluster_size
+        expr: hazelcast_cluster_members by (job, instance)
+
+    - name: chaos-lab-alerts
+      rules:
+      # High error rate alert
+      - alert: HighErrorRate
+        expr: chaos_lab:http_error_rate > 0.05
+        for: 1m
+        labels:
+          severity: warning
+          experiment: chaos-engineering
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value | humanizePercentage }} for {{ $labels.job }}"
+
+      # High latency alert
+      - alert: HighLatency
+        expr: chaos_lab:http_latency_p95 > 2.0
+        for: 1m
+        labels:
+          severity: warning
+          experiment: chaos-engineering
+        annotations:
+          summary: "High latency detected"
+          description: "P95 latency is {{ $value }}s for {{ $labels.job }}"
+
+      # Cassandra connection issues
+      - alert: CassandraHighErrorRate
+        expr: chaos_lab:cassandra_error_rate > 0.10
+        for: 1m
+        labels:
+          severity: critical
+          experiment: chaos-engineering
+        annotations:
+          summary: "Cassandra high error rate"
+          description: "Cassandra error rate is {{ $value | humanizePercentage }} for {{ $labels.operation }}"
+
+      # Hazelcast cluster issues
+      - alert: HazelcastClusterSize
+        expr: chaos_lab:hazelcast_cluster_size < 2
+        for: 2m
+        labels:
+          severity: warning
+          experiment: chaos-engineering
+        annotations:
+          summary: "Hazelcast cluster size reduced"
+          description: "Hazelcast cluster has only {{ $value }} members"
+
+---
+# Service for Prometheus
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: chaos-lab
+  labels:
+    app: prometheus
+    component: monitoring
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9090"
+spec:
+  type: NodePort
+  ports:
+  - port: 9090
+    targetPort: 9090
+    nodePort: 30090
+    protocol: TCP
+    name: http
+  selector:
+    app: prometheus
+
+---
+# ServiceAccount for Prometheus
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: chaos-lab
+  labels:
+    app: prometheus
+    component: monitoring
+
+---
+# ClusterRole for Prometheus
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-chaos-lab
+  labels:
+    app: prometheus
+    component: monitoring
+rules:
+- apiGroups: [""]
+  resources: ["nodes", "nodes/proxy", "services", "endpoints", "pods"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["extensions"]
+  resources: ["ingresses"]
+  verbs: ["get", "list", "watch"]
+- nonResourceURLs: ["/metrics"]
+  verbs: ["get"]
+
+---
+# ClusterRoleBinding for Prometheus
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-chaos-lab
+  labels:
+    app: prometheus
+    component: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-chaos-lab
+subjects:
+- kind: ServiceAccount
+  name: prometheus
+  namespace: chaos-lab
+
+---
+# Deployment for Prometheus
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: chaos-lab
+  labels:
+    app: prometheus
+    component: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+        component: monitoring
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      serviceAccountName: prometheus
+      containers:
+      - name: prometheus
+        image: prom/prometheus:v2.47.0
+        imagePullPolicy: IfNotPresent
+        args:
+        - '--config.file=/etc/prometheus/prometheus.yml'
+        - '--storage.tsdb.path=/prometheus/'
+        - '--web.console.libraries=/etc/prometheus/console_libraries'
+        - '--web.console.templates=/etc/prometheus/consoles'
+        - '--storage.tsdb.retention.time=7d'
+        - '--web.enable-lifecycle'
+        - '--web.enable-admin-api'
+        ports:
+        - containerPort: 9090
+          name: http
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 2Gi
+        volumeMounts:
+        - name: prometheus-config
+          mountPath: /etc/prometheus
+          readOnly: true
+        - name: prometheus-data
+          mountPath: /prometheus
+        livenessProbe:
+          httpGet:
+            path: /-/healthy
+            port: 9090
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /-/ready
+            port: 9090
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+      volumes:
+      - name: prometheus-config
+        configMap:
+          name: prometheus-config
+      - name: prometheus-data
+        persistentVolumeClaim:
+          claimName: prometheus-pvc
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+
+---
+# PersistentVolumeClaim for Prometheus data
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-pvc
+  namespace: chaos-lab
+  labels:
+    app: prometheus
+    component: monitoring
+spec:
+  accessModes:
+  - ReadWriteOnce
+  # Use default storage class
+  resources:
+    requests:
+      storage: 5Gi
