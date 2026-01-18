@@ -134,6 +134,12 @@ deploy_cassandra() {
 deploy_hazelcast() {
     log_info "Deploying Hazelcast..."
     
+    # Install ServiceMonitor CRD if not already present
+    if ! kubectl get crd servicemonitors.monitoring.coreos.com &> /dev/null; then
+        log_info "Installing ServiceMonitor CRD..."
+        kubectl apply -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/main/example/prometheus-operator-crd/monitoring.coreos.com_servicemonitors.yaml
+    fi
+    
     kubectl apply -f "$PROJECT_ROOT/infra/kubernetes/hazelcast.yaml"
     
     # Wait for Hazelcast to be ready
@@ -192,24 +198,33 @@ deploy_observability() {
 }
 
 deploy_chaos_mesh() {
-    log_info "Deploying Chaos Mesh..."
+    log_info "Deploying Chaos Mesh using Helm..."
     
-    # Deploy CRDs first
-    log_info "Installing Chaos Mesh CRDs..."
-    kubectl apply -f "$PROJECT_ROOT/infra/kubernetes/chaos-mesh-crds.yaml"
+    # Check if helm is installed
+    if ! command -v helm &> /dev/null; then
+        log_error "Helm is not installed. Please install Helm first."
+        log_info "Installation: https://helm.sh/docs/intro/install/"
+        exit 1
+    fi
     
-    # Wait a moment for CRDs to be established
-    sleep 5
+    # Add Chaos Mesh Helm repository
+    log_info "Adding Chaos Mesh Helm repository..."
+    helm repo add chaos-mesh https://charts.chaos-mesh.org
+    helm repo update
     
-    # Deploy Chaos Mesh components
-    kubectl apply -f "$PROJECT_ROOT/infra/kubernetes/chaos-mesh.yaml"
+    # Create chaos-mesh namespace if it doesn't exist
+    kubectl create namespace chaos-mesh --dry-run=client -o yaml | kubectl apply -f -
     
-    # Wait for Chaos Mesh to be ready
-    log_info "Waiting for Chaos Mesh controller to be ready..."
-    kubectl wait --for=condition=Ready --timeout=300s pod -l app=chaos-controller-manager -n chaos-mesh
-    
-    log_info "Waiting for Chaos Daemon to be ready..."
-    kubectl wait --for=condition=Ready --timeout=300s pod -l app=chaos-daemon -n chaos-mesh
+    # Install Chaos Mesh
+    log_info "Installing Chaos Mesh v2.8.0..."
+    helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh \
+        --namespace chaos-mesh \
+        --set chaosDaemon.runtime=containerd \
+        --set chaosDaemon.socketPath=/run/containerd/containerd.sock \
+        --set dashboard.securityMode=false \
+        --version 2.8.0 \
+        --wait \
+        --timeout 10m
     
     log_success "Chaos Mesh deployed successfully"
 }
@@ -243,6 +258,9 @@ show_access_info() {
     echo "  Password: chaos-lab-admin"
     echo ""
     echo "Prometheus: http://localhost:9090"
+    echo ""
+    echo "Chaos Mesh Dashboard: http://localhost:2333"
+    echo "  To access: kubectl port-forward -n chaos-mesh svc/chaos-dashboard 2333:2333"
     echo ""
     echo "Target Demo Application: http://localhost:8080"
     echo "  Health Check: http://localhost:8080/actuator/health"
@@ -284,11 +302,15 @@ case "${1:-}" in
     "cleanup")
         log_info "Cleaning up Chaos Engineering Lab..."
         kubectl delete namespace $NAMESPACE --ignore-not-found=true
+        
+        # Uninstall Chaos Mesh using Helm
+        if command -v helm &> /dev/null; then
+            log_info "Uninstalling Chaos Mesh..."
+            helm uninstall chaos-mesh -n chaos-mesh --ignore-not-found 2>/dev/null || true
+        fi
         kubectl delete namespace chaos-mesh --ignore-not-found=true
+        
         kubectl delete pv cassandra-pv-0 grafana-pv prometheus-pv --ignore-not-found=true
-        kubectl delete crd podchaos.chaos-mesh.org networkchaos.chaos-mesh.org stresschaos.chaos-mesh.org iochaos.chaos-mesh.org --ignore-not-found=true
-        kubectl delete validatingadmissionwebhookconfiguration chaos-mesh-validation --ignore-not-found=true
-        kubectl delete mutatingadmissionwebhookconfiguration chaos-mesh-mutation --ignore-not-found=true
         log_warning "Note: If using Docker Desktop Kubernetes, you may need to restart it to fully clean up resources"
         log_success "Cleanup completed"
         ;;

@@ -34,7 +34,7 @@ data:
             pool-timeout: 5s
             max-requests-per-connection: 1024
     hazelcast:
-      cluster-name: chaos-lab
+      cluster-name: chaos-lab-cluster
       network:
         kubernetes:
           enabled: true
@@ -91,7 +91,7 @@ spec:
       containers:
       - name: target-demo
         image: chaos-lab/target-demo:latest
-        imagePullPolicy: Never  # Use local image in KIND
+        imagePullPolicy: IfNotPresent  # Use local image in KIND
         ports:
         - containerPort: 8080
           name: http

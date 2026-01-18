@@ -5,6 +5,7 @@ This directory contains Kubernetes manifests for deploying the Chaos Engineering
 ## Requirements
 
 - **kubectl**: Kubernetes command-line tool
+- **Helm**: Kubernetes package manager (v3+)
 - **Docker**: For building and running container images
 - **Kubernetes cluster**: Any working Kubernetes cluster (Docker Desktop, KIND, minikube, etc.)
 
@@ -30,24 +31,58 @@ This directory contains Kubernetes manifests for deploying the Chaos Engineering
 ## Quick Start
 
 1. **Deploy the entire lab:**
+   
+   **Linux/macOS:**
    ```bash
    ./scripts/deploy-kubernetes.sh
    ```
+   
+   **Windows (Command Prompt):**
+   ```cmd
+   scripts\deploy-kubernetes.bat
+   ```
+   
+   **Windows (PowerShell):**
+   ```powershell
+   & "C:\Program Files\Git\bin\bash.exe" scripts/deploy-kubernetes.sh
+   ```
 
 2. **Check deployment status:**
+   
+   **Linux/macOS:**
    ```bash
    ./scripts/deploy-kubernetes.sh status
    ```
+   
+   **Windows:**
+   ```cmd
+   scripts\deploy-kubernetes.bat status
+   ```
 
 3. **View logs for a specific service:**
+   
+   **Linux/macOS:**
    ```bash
    ./scripts/deploy-kubernetes.sh logs cassandra
    ./scripts/deploy-kubernetes.sh logs target-demo
    ```
+   
+   **Windows:**
+   ```cmd
+   scripts\deploy-kubernetes.bat logs cassandra
+   scripts\deploy-kubernetes.bat logs target-demo
+   ```
 
 4. **Clean up (preserves cluster):**
+   
+   **Linux/macOS:**
    ```bash
    ./scripts/deploy-kubernetes.sh cleanup
+   ```
+   
+   **Windows:**
+   ```cmd
+   scripts\deploy-kubernetes.bat cleanup
    ```
 
 ## Manual Deployment
@@ -74,8 +109,16 @@ kubectl apply -f infra/kubernetes/target-demo.yaml
 kubectl apply -f infra/kubernetes/prometheus.yaml
 kubectl apply -f infra/kubernetes/grafana.yaml
 
-# 7. Deploy Chaos Mesh
-kubectl apply -f infra/kubernetes/chaos-mesh.yaml
+# 7. Deploy Chaos Mesh using Helm
+helm repo add chaos-mesh https://charts.chaos-mesh.org
+helm repo update
+kubectl create namespace chaos-mesh
+helm install chaos-mesh chaos-mesh/chaos-mesh \
+  --namespace chaos-mesh \
+  --set chaosDaemon.runtime=containerd \
+  --set chaosDaemon.socketPath=/run/containerd/containerd.sock \
+  --set dashboard.securityMode=false \
+  --version 2.8.0
 ```
 
 ## Storage Configuration
@@ -97,6 +140,7 @@ Once deployed, services are accessible via:
 - **Grafana**: http://localhost:3000 (admin/chaos-lab-admin)
 - **Prometheus**: http://localhost:9090
 - **Target Demo**: http://localhost:8080
+- **Chaos Mesh Dashboard**: http://localhost:2333 (requires port-forward)
 
 ## Port Forwarding (Alternative Access)
 
@@ -111,6 +155,9 @@ kubectl port-forward -n chaos-lab svc/prometheus 9090:9090
 
 # Target Demo
 kubectl port-forward -n chaos-lab svc/target-demo 8080:8080
+
+# Chaos Mesh Dashboard
+kubectl port-forward -n chaos-mesh svc/chaos-dashboard 2333:2333
 ```
 
 ## Running Chaos Experiments

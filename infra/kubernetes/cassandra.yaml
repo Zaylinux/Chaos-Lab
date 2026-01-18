@@ -235,7 +235,7 @@ spec:
       initContainers:
       # Wait for persistent volume to be ready
       - name: volume-permissions
-        image: busybox:1.35
+        image: busybox:latest
         command: ['sh', '-c', 'chown -R 999:999 /var/lib/cassandra']
         volumeMounts:
         - name: cassandra-data
